@@ -1,14 +1,22 @@
+
 import streamlit as st
 import torch
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 
 # =========================
-# CẤU HÌNH
+# CONFIGURATION
 # =========================
 
-MODEL_DIR = "models/phobert/final"
+st.set_page_config(
+    page_title="Phân tích cảm xúc tiếng Việt",
+    page_icon="💬",
+    layout="centered"
+)
+
+MODEL_DIR = "models/phobert/final_youtube_weighted_065"
 MAX_LENGTH = 128
+NEUTRAL_BIAS = 0.0
 
 LABELS = {
     0: "Negative",
@@ -31,6 +39,9 @@ def load_model():
     model = AutoModelForSequenceClassification.from_pretrained(
         MODEL_DIR
     )
+    print("ID2LABEL:", model.config.id2label)
+    print("LABEL2ID:", model.config.label2id)
+    print("NUM_LABELS:", model.config.num_labels)
 
     device = torch.device(
         "cuda" if torch.cuda.is_available() else "cpu"
@@ -38,6 +49,11 @@ def load_model():
 
     model.to(device)
     model.eval()
+    print("\n===== MODEL LABEL CONFIG =====")
+    print("id2label:", model.config.id2label)
+    print("label2id:", model.config.label2id)
+    print("num_labels:", model.config.num_labels)
+    print("==============================\n")   
 
     return tokenizer, model, device
 
@@ -46,16 +62,10 @@ tokenizer, model, device = load_model()
 
 
 # =========================
-# GIAO DIỆN
+# USER INTERFACE
 # =========================
 
-st.set_page_config(
-    page_title="Phân tích cảm xúc tiếng Việt",
-    page_icon="💬",
-    layout="centered"
-)
-
-st.title("💬 Phân tích cảm xúc bình luận tiếng Việt")
+st.title("Phân tích cảm xúc bình luận tiếng Việt")
 
 st.write(
     "Hệ thống sử dụng mô hình **PhoBERT** "
@@ -67,7 +77,7 @@ st.divider()
 
 
 # =========================
-# NHẬP BÌNH LUẬN
+# INPUT COMMENT
 # =========================
 
 text = st.text_area(
@@ -78,10 +88,10 @@ text = st.text_area(
 
 
 # =========================
-# DỰ ĐOÁN
+# SENTIMENT PREDICTION
 # =========================
 
-if st.button("🔍 Phân tích cảm xúc", use_container_width=True):
+if st.button("Phân tích", use_container_width=True):
 
     if text.strip() == "":
         st.warning("Vui lòng nhập một bình luận.")
@@ -105,12 +115,21 @@ if st.button("🔍 Phân tích cảm xúc", use_container_width=True):
 
             with torch.no_grad():
 
-                outputs = model(
-                    **encoding
-                )
+                outputs = model(**encoding)
 
-                probabilities = torch.softmax(
+                # Original probabilities
+                original_probabilities = torch.softmax(
                     outputs.logits,
+                    dim=1
+                )[0]
+
+                # Apply Neutral Bias
+                adjusted_logits = outputs.logits.clone()
+                adjusted_logits[:, 1] += NEUTRAL_BIAS
+
+                # Adjusted probabilities
+                probabilities = torch.softmax(
+                    adjusted_logits,
                     dim=1
                 )[0]
 
@@ -123,12 +142,38 @@ if st.button("🔍 Phân tích cảm xúc", use_container_width=True):
                 ].item()
 
 
+        # =========================
+        # DEBUG OUTPUT - TERMINAL
+        # =========================
+
+        print("\n===== DEBUG SENTIMENT =====")
+        print("Comment:", text)
+
+        print("\nOriginal probabilities:")
+
+        for i, label in LABELS.items():
+            print(
+                f"{label}: "
+                f"{original_probabilities[i].item() * 100:.2f}%"
+            )
+
+        print("\nAdjusted probabilities:")
+
+        for i, label in LABELS.items():
+            print(
+                f"{label}: "
+                f"{probabilities[i].item() * 100:.2f}%"
+            )
+
+        print("\nPrediction:", LABELS[prediction])
+        print("===========================\n")
+
+
+        # =========================
+        # DISPLAY RESULT
+        # =========================
+
         label = LABELS[prediction]
-
-
-        # =========================
-        # HIỂN THỊ KẾT QUẢ
-        # =========================
 
         st.subheader("Kết quả")
 
@@ -147,6 +192,10 @@ if st.button("🔍 Phân tích cảm xúc", use_container_width=True):
                 f"😐 Neutral — {confidence * 100:.2f}%"
             )
 
+
+        # =========================
+        # DISPLAY PROBABILITIES
+        # =========================
 
         st.write("### Xác suất dự đoán")
 
@@ -169,3 +218,8 @@ if st.button("🔍 Phân tích cảm xúc", use_container_width=True):
                 "Positive",
                 f"{probabilities[2].item() * 100:.2f}%"
             )
+
+        st.caption(
+            "Xác suất đã được điều chỉnh với "
+            f"Neutral Bias = {NEUTRAL_BIAS}."
+        )
